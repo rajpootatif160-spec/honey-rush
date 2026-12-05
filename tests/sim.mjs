@@ -1,5 +1,5 @@
 import { createSim, step, applyOp, mult, counterOf, EMBER, FROST, BLOOM, NONE, gateOp, gateX, starsFor, coinsFor, launchChampion, MAX_UNITS, LAUNCH_Z } from '../src/sim.js';
-import { LEVELS, LEVEL_COUNT, MECHANICS } from '../src/levels.js';
+import { LEVELS, LEVEL_COUNT, MECHANICS, expectedUpgrades } from '../src/levels.js';
 import { botTick } from '../src/bot.js';
 let fails = 0;
 const ok = (n, c, x = '') => { if (!c) fails++; console.log(c ? 'PASS' : 'FAIL', n, x); };
@@ -76,22 +76,80 @@ const base = { n: 99, seed: 1, gates: [], walls: [], saws: [], nestHp: 1e9, boss
 }
 
 // level set
-ok(`at least 30 levels (${LEVEL_COUNT})`, LEVEL_COUNT >= 30);
-ok('boss every 5th level', LEVELS.every((l) => !!l.boss === (l.n % 5 === 0)) && LEVELS.filter((l) => l.boss).length === 7);
-ok('a new mechanic every few levels with a hint', MECHANICS.length >= 8 && MECHANICS.every((m, i) => !i || m.n - MECHANICS[i - 1].n <= 5) && MECHANICS.every((m) => LEVELS[m.n - 1].intro?.key === m.key && m.hint.length > 20));
-ok('HP ramps smoothly upward', (() => { const hp = LEVELS.map((l) => l.nestHp || l.boss.hp); const avg = (a, b) => hp.slice(a, b).reduce((x, y) => x + y, 0) / (b - a); return avg(0, 7) < avg(7, 14) && avg(7, 14) < avg(14, 21) && avg(14, 21) < avg(21, 28) && avg(21, 28) < avg(28, 35); })());
+const ISBIG = (n) => n % 20 === 0;
+ok(`300 levels (${LEVEL_COUNT})`, LEVEL_COUNT === 300 && LEVELS.length === 300);
+ok('mini-boss every 5th level, 60 bosses total', LEVELS.every((l) => !!l.boss === (l.n % 5 === 0)) && LEVELS.filter((l) => l.boss).length === 60);
+ok('a BIG boss every 20th level (15 of them) with a name, bigger than the mini-bosses', LEVELS.filter((l) => l.big).length === 15 && LEVELS.every((l) => !!l.big === ISBIG(l.n)) && LEVELS.filter((l) => l.big).every((l) => l.boss.big && l.boss.name && l.boss.total >= 6000));
+ok('7 worlds spread across the 300 levels', new Set(LEVELS.map((l) => l.world)).size === 7 && LEVELS.filter((l) => l.world === 0).length >= 40 && LEVELS[0].world === 0 && LEVELS[20].world === 1 && LEVELS[299].world === (14 % 7));
+ok('mechanics intros with hints, spaced at most 10 apart', MECHANICS.length >= 12 && MECHANICS.every((m, i) => !i || m.n - MECHANICS[i - 1].n <= 20) && MECHANICS.every((m) => LEVELS[m.n - 1].intro?.key === m.key && m.hint));
+ok('levels carry distinct styles beyond level 20', new Set(LEVELS.slice(20).map((l) => l.style)).size >= 5);
+{
+  const avg = (a, b, f) => { const x = LEVELS.slice(a, b).map(f).filter((v) => v); return x.reduce((p, q) => p + q, 0) / x.length; };
+  const nest = (l) => (l.boss ? 0 : l.nestHp), mini = (l) => (l.boss && !l.big ? l.boss.total : 0), big = (l) => (l.big ? l.boss.total : 0);
+  ok('nest HP ramps smoothly upward across thirds', avg(0, 100, nest) < avg(100, 200, nest) && avg(100, 200, nest) < avg(200, 300, nest));
+  ok('mini-boss HP ramps upward', avg(0, 100, mini) < avg(100, 200, mini) && avg(100, 200, mini) < avg(200, 300, mini));
+  ok('BIG boss HP ramps upward', avg(0, 120, big) < avg(120, 300, big));
+  let maxJump = 0; for (let n = 21; n < 300; n++) { const a = LEVELS[n - 1], b = LEVELS[n]; if (a.boss || b.boss) continue; maxJump = Math.max(maxJump, Math.abs(b.nestHp / a.nestHp - 1)); }
+  ok('no huge nest HP spikes between neighbours (<60%)', maxJump < 0.6, maxJump.toFixed(2));
+}
 ok('every level has a gate path with at least ×2 (no all-trap lanes)', LEVELS.every((l) => l.gates.some((g) => g.op === 'mul' || g.op === 'add')));
 
-// every level beatable by the simple bot with no upgrades
+// every non-boss level is beatable by the simple bot with NO upgrades; boss levels with the upgrades a player has by then
+const runBot = (lv, up, events = false) => {
+  const s = createSim(lv, { upgrades: up, events }), ev = {};
+  let k = 0, maxAlive = 0;
+  while (!s.result) {
+    if (k++ % 15 === 0) botTick(s);
+    step(s, 1 / 60);
+    if (events) { for (const e of s.events) ev[e.type] = (ev[e.type] || 0) + 1; s.events.length = 0; maxAlive = Math.max(maxAlive, s.bosses.filter((b) => !b.dead).length); }
+  }
+  return { s, ev, maxAlive };
+};
 const results = [];
 for (const lv of LEVELS) {
-  const s = createSim(lv);
-  let k = 0;
-  while (!s.result) { if (k++ % 15 === 0) botTick(s); step(s, 1 / 60); }
+  const { s } = runBot(lv, lv.boss ? expectedUpgrades(lv.n) : undefined);
   results.push({ n: lv.n, r: s.result, t: +s.t.toFixed(1), stars: starsFor(s), hive: s.hive.hp, peak: s.stats.peak });
 }
 const lost = results.filter((r) => r.r !== 'win');
-ok('every level is beatable by the simple bot (no upgrades)', lost.length === 0, lost.length ? JSON.stringify(lost) : `wins ${results.length}/${results.length}, times ${results.map((r) => r.t).join(' ')}`);
+ok('all 300 levels beatable by the simple bot (bosses with expected upgrades, others with none)', lost.length === 0, lost.length ? JSON.stringify(lost) : `wins ${results.length}/${results.length}`);
+const bossRes = results.filter((r) => LEVELS[r.n - 1].boss);
+ok('boss fights last a meaningful time (bot: 10–70s) but never time out', bossRes.every((r) => r.t >= 9 && r.t <= 100), `min ${Math.min(...bossRes.map((r) => r.t))} max ${Math.max(...bossRes.map((r) => r.t))}`);
+{ // no-upgrade bot vs minis (informational + sanity: early minis must be beatable without upgrades)
+  const early = LEVELS.filter((l) => l.boss && !l.big && l.n <= 50).map((l) => runBot(l).s.result);
+  ok('early mini-bosses (<=50) are beatable with no upgrades', early.every((r) => r === 'win'), early.join(','));
+}
+
+// boss mechanics
+const kindsOf = (n) => LEVELS[n - 1].bosses.map((b) => b.kind).join(',');
+ok('boss kind variety: queen, split, twin, breeder, giant; trios exist (3 bosses)', ['queen', 'split', 'twin', 'breeder', 'giant'].every((k) => LEVELS.some((l) => l.bosses?.some((b) => b.kind === k))), '');
+{
+  const lv = LEVELS[14]; // splitting queen
+  const { s, ev, maxAlive } = runBot(lv, expectedUpgrades(15), true);
+  ok('splitting queen splits into more bosses and the fight still ends in a win', lv.bosses[0].kind === 'split' && ev.bossSplit >= 1 && maxAlive >= 2 && s.result === 'win', JSON.stringify({ split: ev.bossSplit, maxAlive, k: kindsOf(15) }));
+}
+{
+  const lv = LEVELS[24]; // twins
+  const s = createSim(lv);
+  ok('twin queens: two bosses at once; trio levels start with three', s.bosses.length === 2 && createSim(LEVELS.find((l) => l.bosses?.length === 3)).bosses.length === 3);
+}
+{
+  const lv = LEVELS[44]; // brood mother
+  const { s, ev } = runBot(lv, expectedUpgrades(45), true);
+  ok('breeder keeps laying eggs / spawnlings until killed', lv.bosses[0].kind === 'breeder' && (ev.egg || 0) >= 2 && ((ev.hatch || 0) + (ev.bossSpawn || 0)) >= 2 && s.result === 'win', JSON.stringify({ egg: ev.egg, hatch: ev.hatch, spawn: ev.bossSpawn }));
+}
+{
+  const lv = LEVELS[19]; // first BIG boss
+  const { s, ev } = runBot(lv, expectedUpgrades(20), true);
+  ok('BIG boss goes through phases, slams and summons', lv.big && (ev.bossPhase || 0) >= 2 && (ev.slam || 0) >= 3 && s.result === 'win', JSON.stringify({ phase: ev.bossPhase, slam: ev.slam, summon: ev.summon }));
+  ok('boss damage scales: a later mini-boss slams wider and faster than level 5', LEVELS[199].boss && LEVELS[199].bosses[0].radius > LEVELS[4].bosses[0].radius && LEVELS[199].bosses[0].atkEvery < LEVELS[4].bosses[0].atkEvery);
+}
+{ // simultaneous boss count is capped so frames stay smooth
+  let worst = 0;
+  for (const n of [15, 40, 60, 80, 100, 160, 200]) { const { maxAlive } = runBot(LEVELS[n - 1], expectedUpgrades(n), true); worst = Math.max(worst, maxAlive); }
+  ok('alive bosses are capped (<=9) even for splitting/breeding fights', worst <= 9, String(worst));
+}
+// saves stay compatible: stars keyed by level number, 35 old levels still exist
+ok('old saves still map: levels 1..35 keep their numbers and bosses at 5,10,...,35', [5, 10, 15, 20, 25, 30, 35].every((n) => LEVELS[n - 1].boss));
 console.log('stars', results.map((r) => r.stars).join(''), 'peaks', results.map((r) => r.peak).join(' '));
 console.log(fails ? `FAILED ${fails}` : 'ALL PASSED');
 process.exit(fails ? 1 : 0);

@@ -63,6 +63,9 @@ export const sfx = {
   star(i) { tone(784 * semi(i * 4), 0, 0.5, 'sine', 0.12); tone(1568 * semi(i * 4), 0, 0.3, 'sine', 0.04); play('coin', { vol: 0.5, rate: 1 + i * 0.15 }); },
   coin() { if (gate('coinui', 40)) play('coin', { vol: 0.35, rate: 1.3 + Math.random() * 0.3 }); },
   buy() { play('match', { vol: 0.6 }); tone(1047, 0.05, 0.3, 'triangle', 0.08); },
+  roar() { tone(95, 0, 1.0, 'sawtooth', 0.13, 42); tone(140, 0.05, 0.85, 'square', 0.05, 60); play('land', { vol: 0.8, rate: 0.5 }); },
+  split() { tone(320, 0, 0.28, 'triangle', 0.1, 120); tone(520, 0.09, 0.26, 'triangle', 0.07, 200); play('break', { vol: 0.5, rate: 0.8 }); },
+  bossDie(big) { tone(220, 0, big ? 1.4 : 0.8, 'sawtooth', 0.12, 38); play('break', { vol: 0.8, rate: big ? 0.5 : 0.7 }); tone(660, 0.1, 0.5, 'triangle', 0.06, 1300); },
   whoosh() { tone(300, 0, 0.35, 'sine', 0.05, 900); },
 };
 let hapticsOn = localStorage.getItem('hr-haptics') !== '0';

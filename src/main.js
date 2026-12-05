@@ -3,10 +3,12 @@ import '@fontsource/nunito/latin-700.css';
 import '@fontsource/nunito/latin-900.css';
 import './style.css';
 import gsap from 'gsap';
-import { LEVELS, LEVEL_COUNT } from './levels.js';
+import { LEVELS, LEVEL_COUNT, zoneName, zoneOf, WORLD_NAMES } from './levels.js';
+import { THEMES } from './themes.js';
+import { createMap } from './map.js';
 import * as S from './sim.js';
 import { botTick } from './bot.js';
-import { World, PALETTES, ELEM_CSS } from './world.js';
+import { World, ELEM_CSS } from './world.js';
 import { sfx, setMuted, isMuted, unlock, setBuzz, buzzPhone, isHaptics, setHaptics } from './sound.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -55,6 +57,9 @@ ui.innerHTML = `
   <div class="swarmct" id="hSwarm">${ICON.bee}<span id="hCount">0</span></div>
   <button class="royal int" id="hRoyal" aria-label="Royal Bee"><i></i><b>${ICON.crown}</b><span>ROYAL</span></button>
   <div class="touchhint" id="hTouch"><div class="hand">${ICON.hand}</div><div class="tt">Hold &amp; drag to aim</div></div>
+  <div id="bbars"></div>
+  <div class="phasepill" id="hPhase"></div>
+  <div id="banner"><small></small><b></b></div>
   <div id="pops"></div>
 </div>
 <div id="menu" class="screen">
@@ -70,8 +75,9 @@ ui.innerHTML = `
   <div class="menu-foot"><div class="coins">${ICON.coin}<span id="mCoins">0</span></div><button class="ibtn int" id="mMute"></button><button class="ibtn int" id="mHap" aria-label="Haptics">📳</button></div>
 </div>
 <div id="map" class="screen panel">
-  <div class="phead"><button class="ibtn int" id="mapBack">${ICON.back}</button><h2>Meadow Map</h2><div class="coins">${ICON.coin}<span id="mapCoins">0</span></div></div>
+  <div class="phead"><button class="ibtn int" id="mapBack">${ICON.back}</button><h2 id="mapTitle">World 1</h2><div class="coins">${ICON.coin}<span id="mapCoins">0</span></div></div>
   <div class="mapscroll int" id="mapScroll"><div class="mapinner" id="mapInner"></div></div>
+  <button class="mapjump int" id="mapJump"><span>▲</span> Current level</button>
 </div>
 <div id="shop" class="screen panel">
   <div class="phead"><button class="ibtn int" id="shopBack">${ICON.back}</button><h2>Upgrades</h2><div class="coins">${ICON.coin}<span id="shopCoins">0</span></div></div>
@@ -92,7 +98,9 @@ ui.innerHTML = `
   <div class="rbtns"><button class="btn int" id="rNext">Next</button><button class="btn alt int" id="rRetry">Retry</button></div>
   <div class="rbtns sm"><button class="btn ghost int" id="rMap">Map</button><button class="btn ghost int" id="rShop">Upgrades</button></div>
 </div></div>
-<div id="wipe"></div>
+<div id="bigcard"><small>WARNING</small><b>BIG BOSS</b><span></span></div>
+<div id="flash"></div>
+<div id="wipe"><div class="wt"><small></small><b></b></div></div>
 `;
 
 // ---------- world ----------
@@ -125,14 +133,24 @@ function show(id, on) {
     gsap.to(el, { opacity: 0, duration: 0.22, ease: 'power2.in', onComplete: () => el.classList.remove('on') });
   }
 }
-function wipe(mid) {
-  const w = $('#wipe');
+function wipe(mid, o = {}) {
+  const w = $('#wipe'), wt = $('.wt', w), ur = ui.getBoundingClientRect();
+  const ox = o.x != null ? o.x - ur.left : ur.width / 2, oy = o.y != null ? o.y - ur.top : ur.height / 2;
+  const T = THEMES[o.world ?? 0];
+  w.style.background = `radial-gradient(circle at ${ox}px ${oy}px, ${T.accent2} 0%, ${T.accent} 55%, #2a1650 130%)`;
+  $('small', wt).textContent = o.sub || ''; $('b', wt).textContent = o.title || '';
   sfx.whoosh();
   w.style.display = 'block';
-  gsap.fromTo(w, { clipPath: 'circle(0% at 50% 50%)' }, { clipPath: 'circle(75% at 50% 50%)', duration: 0.42, ease: 'power3.in', onComplete: () => {
-    mid();
-    gsap.to(w, { clipPath: 'circle(0% at 50% 50%)', duration: 0.5, delay: 0.08, ease: 'power3.out', onComplete: () => { w.style.display = 'none'; } });
-  } });
+  gsap.killTweensOf([w, wt]);
+  gsap.set(wt, { opacity: 0, scale: 0.8, y: 14 });
+  const tl = gsap.timeline();
+  tl.fromTo(w, { clipPath: `circle(0px at ${ox}px ${oy}px)` }, { clipPath: `circle(${Math.hypot(ur.width, ur.height) * 1.05}px at ${ox}px ${oy}px)`, duration: 0.5, ease: 'power3.in' })
+    .add(() => mid())
+    .to(wt, { opacity: o.title ? 1 : 0, scale: 1, y: 0, duration: 0.4, ease: 'back.out(1.8)' }, '-=0.12')
+    .to(wt, { opacity: 0, scale: 1.08, y: -10, duration: 0.3, ease: 'power2.in' }, '+=' + (o.title ? 0.42 : 0))
+    .to(w, { clipPath: `circle(0px at ${o.toX != null ? o.toX : ur.width / 2}px ${o.toY != null ? o.toY : ur.height * 0.82}px)`, duration: 0.65, ease: 'power3.inOut' }, '-=0.2')
+    .add(() => { w.style.display = 'none'; });
+  return tl;
 }
 const muteIcon = () => (isMuted() ? ICON.mute : ICON.sound);
 function refreshChrome() {
@@ -154,46 +172,21 @@ function goMenu() {
   gsap.fromTo('.menu-btns > *', { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, stagger: 0.08, delay: 0.2, ease: 'back.out(1.6)' });
 }
 function startAttract() {
-  const lv = { ...LEVELS[2], nestHp: 1e9 };
+  const z = zoneOf(Math.min(save.unlocked, LEVEL_COUNT)), lv = { ...LEVELS[z * 20 + 2], nestHp: 1e9 };
   attract = S.createSim(lv, { events: true }); attract.firing = true;
   world.load(lv, attract);
 }
 
 // ---------- map ----------
-function buildMap() {
-  const inner = $('#mapInner'), STEP = 100, GAP = 84, top = 96;
-  const W = inner.clientWidth || 360;
-  const ys = []; let acc = 0;
-  for (let i = 0; i < LEVEL_COUNT; i++) { if (i && i % 5 === 0) acc += GAP; ys.push(acc); acc += STEP; }
-  const H = top * 2 + ys[LEVEL_COUNT - 1] + 40;
-  inner.style.height = H + 'px';
-  const pts = ys.map((y, i) => [W / 2 + Math.sin(i * 0.9) * W * 0.27, H - top - y]);
-  let d = `M${pts[0][0]},${pts[0][1]}`;
-  for (let i = 1; i < pts.length; i++) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i]; const my = (y0 + y1) / 2; d += ` C${x0},${my} ${x1},${my} ${x1},${y1}`; }
-  let deco = '';
-  const rnd = S.mulberry32(77);
-  const FL = ['#ff7eb6', '#ffffff', '#b98cff', '#ff9f43', '#6fd0ff'];
-  for (let k = 0; k < 70; k++) {
-    const y = rnd() * H, side = rnd() < 0.5, x = side ? rnd() * W * 0.16 : W - rnd() * W * 0.16, c = FL[k % FL.length], sz = 14 + rnd() * 16;
-    if (k % 3 === 0) deco += `<svg class="deco" style="left:${x}px;top:${y}px;width:${sz * 1.6}px" viewBox="0 0 40 30"><path d="M4 28c4-14 8-20 16-26M36 28c-4-12-8-18-16-26M20 28V6" stroke="#5fae4a" stroke-width="4" fill="none" stroke-linecap="round"/></svg>`;
-    else deco += `<svg class="deco" style="left:${x}px;top:${y}px;width:${sz}px" viewBox="0 0 20 20">${[0, 72, 144, 216, 288].map((a) => `<circle cx="${10 + Math.cos((a * Math.PI) / 180) * 5}" cy="${10 + Math.sin((a * Math.PI) / 180) * 5}" r="4.4" fill="${c}"/>`).join('')}<circle cx="10" cy="10" r="3.4" fill="#ffc61a"/></svg>`;
-  }
-  let html = deco + `<svg class="mappath" width="${W}" height="${H}"><path d="${d}" class="pbg"/><path d="${d}" class="pfg"/></svg>`;
-  for (let wI = 0; wI < 7; wI++) { const y = wI ? (pts[wI * 5 - 1][1] + pts[wI * 5][1]) / 2 : pts[0][1] + 70; html += `<div class="worldtag" style="top:${y}px;--c1:${PALETTES[wI].sky[0]};--c2:${PALETTES[wI].rail.toString(16).padStart(6, '0')}"><small>World ${wI + 1}</small>${PALETTES[wI].name}</div>`; }
-  LEVELS.forEach((lv, i) => {
-    const [x, y] = pts[i], st = save.stars[lv.n] || 0, locked = lv.n > save.unlocked, cur = lv.n === Math.min(save.unlocked, LEVEL_COUNT);
-    const cls = ['node', lv.boss ? 'boss' : '', locked ? 'locked' : '', cur ? 'cur' : '', st ? 'done' : ''].join(' ');
-    const stars = [0, 1, 2].map((k) => `<i class="${k < st ? 'on' : ''}">${ICON.star}</i>`).join('');
-    html += `<button class="${cls} int" data-n="${lv.n}" style="left:${x}px;top:${y}px">${lv.boss ? `<em>${ICON.crown}</em>` : ''}<b>${locked ? ICON.lock : lv.n}</b><span class="nst">${locked ? '' : stars}</span>${lv.intro && lv.intro.key !== 'basic' && !locked ? `<span class="newtag">${lv.intro.title}</span>` : ''}</button>`;
-  });
-  inner.innerHTML = html;
-  inner.querySelectorAll('.node').forEach((b) => b.onclick = () => { const n = +b.dataset.n; if (n > save.unlocked) { gsap.fromTo(b, { x: -6 }, { x: 0, duration: 0.4, ease: 'elastic.out(1,0.3)' }); sfx.trap(); return; } tap(); startLevel(n); });
-  const cur = inner.querySelector('.node.cur') || inner.querySelector('.node');
-  const sc = $('#mapScroll');
-  requestAnimationFrame(() => { sc.scrollTop = Math.max(0, cur.offsetTop - sc.clientHeight / 2); });
-  gsap.fromTo(inner.querySelectorAll('.node:not(.locked)'), { scale: 0 }, { scale: 1, duration: 0.45, stagger: 0.015, ease: 'back.out(2.2)' });
-}
-function openMap() { show('menu', false); show('result', false); show('shop', false); show('map', true); refreshChrome(); buildMap(); }
+const worldMap = createMap({ scroller: $('#mapScroll'), inner: $('#mapInner'), title: $('#mapTitle'), jump: $('#mapJump') }, {
+  stars: (n) => save.stars[n] || 0, unlocked: () => save.unlocked, icons: ICON,
+  onPick: (n, b) => {
+    if (n > save.unlocked) { gsap.fromTo(b, { x: -6 }, { x: 0, duration: 0.45, ease: 'elastic.out(1,0.3)' }); sfx.trap(); return; }
+    tap(); gsap.fromTo(b, { scale: 1 }, { scale: 1.35, duration: 0.18, yoyo: true, repeat: 1, ease: 'power2.out' });
+    startLevel(n, b);
+  },
+});
+function openMap() { show('menu', false); show('result', false); show('shop', false); show('map', true); refreshChrome(); requestAnimationFrame(() => worldMap.open(Math.min(save.unlocked, LEVEL_COUNT))); }
 
 // ---------- shop ----------
 function buildShop() {
@@ -216,27 +209,58 @@ function buildShop() {
 function openShop() { show('menu', false); show('result', false); show('map', false); show('shop', true); refreshChrome(); buildShop(); gsap.fromTo('#shopList .ucard', { x: 60, opacity: 0 }, { x: 0, opacity: 1, duration: 0.5, stagger: 0.07, ease: 'back.out(1.5)' }); }
 
 // ---------- level flow ----------
-function startLevel(n) {
+let pendingGo = null, ts = 1;
+const tsObj = { get v() { return ts; }, set v(x) { ts = x; } };
+function banner(small, big, cls = '') {
+  const b = $('#banner'); b.className = cls;
+  $('small', b).textContent = small; $('b', b).textContent = big;
+  gsap.killTweensOf(b);
+  gsap.timeline().fromTo(b, { opacity: 0, y: -26, scale: 0.85 }, { opacity: 1, y: 0, scale: 1, duration: 0.5, ease: 'back.out(2)' })
+    .to(b, { opacity: 0, y: -14, duration: 0.5, ease: 'power2.in' }, '+=1.5');
+}
+function flash(c = '#fff', a = 0.8, d = 0.7) { gsap.fromTo('#flash', { opacity: a, background: c }, { opacity: 0, duration: d, ease: 'power2.out' }); }
+function bigIntro(done) {
+  const card = $('#bigcard');
+  $('b', card).textContent = level.boss.name.toUpperCase(); $('span', card).textContent = `Level ${level.n} · ${WORLD_NAMES[level.world]}`;
+  sfx.roar(); buzzPhone([60, 40, 100]); world.shake(1.8);
+  gsap.timeline({ onComplete: done })
+    .to(world, { focus: 1, duration: 1.1, ease: 'power3.inOut' })
+    .fromTo(card, { opacity: 0, scale: 2.2, y: 0 }, { opacity: 1, scale: 1, duration: 0.5, ease: 'back.out(1.6)' }, 0.3)
+    .add(() => { flash('#ff6a3a', 0.45, 0.6); world.shake(1.4); }, 0.75)
+    .to(card, { opacity: 0, scale: 0.9, y: -30, duration: 0.5, ease: 'power2.in' }, 2.3)
+    .to(world, { focus: 0, duration: 1.0, ease: 'power3.inOut' }, 2.2);
+}
+function startLevel(n, fromEl) {
+  const lv = LEVELS[n - 1], r = fromEl && fromEl.getBoundingClientRect ? fromEl.getBoundingClientRect() : null;
   wipe(() => {
-    level = LEVELS[n - 1];
+    level = lv; ts = 1;
     sim = S.createSim(level, { upgrades: save.up, events: true });
-    sim.firing = false; holding = false; resultShown = false; paused = false;
+    sim.firing = false; holding = false; resultShown = false; paused = true; pendingGo = null;
     attract = null; mode = 'play';
     world.load(level, sim);
+    world.focus = 0; world.introK = 1;
     document.body.classList.remove('inmenu');
     show('menu', false); show('map', false); show('shop', false); show('result', false);
     show('hud', true);
     $('#hLvl').textContent = level.boss ? `${n} · ${level.name}` : `Level ${n}`;
     $('#hTic').innerHTML = level.boss ? ICON.crown : ICON.nest;
     $('#hud').classList.toggle('bossfight', !!level.boss);
+    $('#hud').classList.toggle('bigfight', !!level.big);
     $('#hRoyal').style.display = sim.champOn ? '' : 'none';
     $('#hPips').innerHTML = Array.from({ length: sim.hive.max }, () => '<i></i>').join('');
+    $('#bbars').innerHTML = ''; $('#hPhase').classList.remove('on'); bbarEls.length = 0;
     popEl.innerHTML = '';
     refreshChrome(); hudTick(true);
+    gsap.fromTo(world, { introK: 1 }, { introK: 0, duration: 2.1, delay: 0.25, ease: 'power3.out' });
+    const go = () => {
+      const after = () => { paused = false; touchHint(n <= 2); };
+      if (level.big) { banner(`Level ${n}`, 'BIG BOSS', 'bigb'); bigIntro(after); }
+      else { if (level.boss) banner(`Level ${n} · ${WORLD_NAMES[level.world]}`, level.boss.name, 'bossb'); else banner(`Level ${n} · ${WORLD_NAMES[level.world]}`, level.tag && level.tag !== 'Classic' ? level.tag : zoneName(level.zone)); gsap.delayedCall(0.55, after); }
+    };
     const intro = level.intro;
-    if (intro && !save.seen.includes(intro.key)) { paused = true; setTimeout(() => showHint(intro), 450); }
-    else touchHint(n <= 2);
-  });
+    if (intro && !save.seen.includes(intro.key)) { pendingGo = go; setTimeout(() => showHint(intro), 1100); }
+    else setTimeout(go, 700);
+  }, { x: r ? r.left + r.width / 2 : undefined, y: r ? r.top + r.height / 2 : undefined, world: lv.world, sub: `Level ${n}`, title: lv.boss ? lv.boss.name : `${zoneName(lv.zone)}${lv.tag && lv.tag !== 'Classic' ? ' · ' + lv.tag : ''}` });
 }
 function touchHint(on) {
   const th = $('#hTouch');
@@ -248,19 +272,36 @@ function touchHint(on) {
 function showHint(m) {
   $('#hintTitle').textContent = m.title;
   $('#hintText').textContent = m.hint;
-  $('#hintBadge').textContent = m.key === 'boss' ? 'Boss!' : 'New!';
-  const art = { basic: ICON.bee, trap: '<div class="garts"><span class="ga bad">÷2</span><span class="ga bad">−20</span></div>', boss: ICON.crown, move: '<div class="garts"><span class="ga good drift">×3</span></div>', champ: ICON.crown, elem: `<div class="garts">${['Ember', 'Frost', 'Bloom'].map((t, i) => `<span class="ga" style="background:${ELEM_CSS[i + 1]}">${t}</span>`).join('')}</div>`, wall: '<div class="garts"><span class="ga wax">120</span></div>', saw: '<div class="garts"><span class="ga saw">✺</span></div>', flip: '<div class="garts"><span class="ga good flipa">×3</span><span class="ga bad flipb">÷2</span></div>' };
+  $('#hintBadge').textContent = ['boss', 'split', 'big', 'twins', 'breeder'].includes(m.key) ? 'Boss!' : 'New!';
+  const art = { basic: ICON.bee, trap: '<div class="garts"><span class="ga bad">÷2</span><span class="ga bad">−20</span></div>', boss: ICON.crown, split: `<div class="garts"><span class="ga splitq">${ICON.crown}</span><span class="ga splitarrow">➜</span><span class="ga splitq sm">${ICON.crown}</span><span class="ga splitq sm">${ICON.crown}</span></div>`, big: `<div class="garts bigart">${ICON.crown}</div>`, twins: `<div class="garts"><span class="ga splitq">${ICON.crown}</span><span class="ga splitq">${ICON.crown}</span></div>`, breeder: `<div class="garts"><span class="ga egg">🥚</span><span class="ga egg">🥚</span><span class="ga splitq sm">${ICON.crown}</span></div>`, move: '<div class="garts"><span class="ga good drift">×3</span></div>', champ: ICON.crown, elem: `<div class="garts">${['Ember', 'Frost', 'Bloom'].map((t, i) => `<span class="ga" style="background:${ELEM_CSS[i + 1]}">${t}</span>`).join('')}</div>`, wall: '<div class="garts"><span class="ga wax">120</span></div>', saw: '<div class="garts"><span class="ga saw">✺</span></div>', flip: '<div class="garts"><span class="ga good flipa">×3</span><span class="ga bad flipb">÷2</span></div>' };
   $('#hintArt').innerHTML = art[m.key] || '';
   show('hint', true);
   if (m.key === 'move') gsap.fromTo('.drift', { x: -40 }, { x: 40, duration: 1, yoyo: true, repeat: -1, ease: 'sine.inOut' });
 }
-$('#hintOk').onclick = () => { tap(); if (level?.intro) { save.seen.push(level.intro.key); persist(); } show('hint', false); paused = false; touchHint(level && level.n <= 2); };
+$('#hintOk').onclick = () => { tap(); if (level?.intro) { save.seen.push(level.intro.key); persist(); } show('hint', false); const g = pendingGo; pendingGo = null; if (g) g(); else { paused = false; touchHint(level && level.n <= 2); } };
 
+const bbarEls = [];
 function hudTick(force) {
   if (!sim) return;
-  const tgt = sim.nest || sim.boss, frac = Math.max(0, tgt.hp / tgt.maxhp);
+  let hp, max;
+  if (sim.nest) { hp = sim.nest.hp; max = sim.nest.maxhp; } else { const b = S.bossBar(sim); hp = b.hp; max = b.max; }
+  const frac = Math.max(0, hp / max);
   $('#hBar').style.transform = `scaleX(${frac})`;
-  $('#hHp').textContent = Math.ceil(tgt.hp).toLocaleString('en-US');
+  $('#hHp').textContent = Math.ceil(hp).toLocaleString('en-US');
+  if (!sim.nest) {
+    const live = sim.bosses.filter((b) => !b.dead && !b.bound), multi = live.length > 1, box = $('#bbars');
+    while (bbarEls.length < Math.min(9, live.length)) { const d = document.createElement('div'); d.className = 'bb'; d.innerHTML = '<i></i>'; box.appendChild(d); bbarEls.push(d); }
+    bbarEls.forEach((d, i) => {
+      const b = live[i]; if (!b || !multi) { d.style.display = 'none'; return; }
+      const p = world.toScreen(b.x, 5.6 * b.size ** 0.6 + 1, b.z);
+      if (!p.vis) { d.style.display = 'none'; return; }
+      d.style.display = ''; d.style.transform = `translate(${p.x.toFixed(0)}px,${p.y.toFixed(0)}px) translate(-50%,-50%)`;
+      d.firstChild.style.transform = `scaleX(${Math.max(0, b.hp / b.maxhp).toFixed(3)})`;
+      d.classList.toggle('shield', b.shield > 0);
+    });
+    const lead = live.find((b) => b.kind === 'giant'), ph = $('#hPhase');
+    if (lead) { ph.classList.add('on'); ph.textContent = lead.shield > 0 ? 'SHIELDED' : `PHASE ${lead.phase + 1}/${(lead.spec.phases?.length || 2) + 1}`; ph.classList.toggle('shield', lead.shield > 0); } else ph.classList.remove('on');
+  }
   const pips = $('#hPips').children;
   for (let i = 0; i < pips.length; i++) pips[i].classList.toggle('lost', i >= sim.hive.hp);
   $('#hCount').textContent = sim.units.length;
@@ -284,7 +325,7 @@ function pop(text, x, y, z, cls = '') {
     .to(el, { y: p.y - 46, duration: 0.8, ease: 'power2.out' }, 0)
     .to(el, { opacity: 0, duration: 0.3, ease: 'power1.in' }, 0.55);
 }
-let aggr = { nest: 0, boss: 0, t: 0, x: 0, z: 0 }, lastDbl = -9;
+let aggr = { nest: 0, boss: 0, t: 0, x: 0, z: 0 }, lastDbl = -9, lastSpawnPop = -9, lastHatchPop = -9;
 function onEvent(e) {
   if (mode !== 'play') return;
   switch (e.type) {
@@ -298,6 +339,12 @@ function onEvent(e) {
     case 'gateBreak': pop('TRAP BROKEN!', 0, 2.5, sim.gates[e.g].z, 'big'); break;
     case 'saw': sfx.saw(); break;
     case 'slamWarn': sfx.warn(); break;
+    case 'bossPhase': sfx.roar(); buzzPhone([40, 30, 80]); pop(`PHASE ${e.phase + 1}!`, e.x, 6, e.z, 'big'); world.shake(1.2); flash('#ffffff', 0.35, 0.5); break;
+    case 'bossSplit': sfx.split(); buzzPhone([30, 20, 50]); pop('SPLIT!', e.x, 5, e.z, 'big'); break;
+    case 'bossSpawn': if (sim.t - lastSpawnPop > 1.2) { lastSpawnPop = sim.t; sfx.split(); pop('SPAWNLING!', e.x, 4.5, e.z, 'bad'); } break;
+    case 'summon': pop('REINFORCEMENTS!', e.x, 5.5, e.z, 'bad'); sfx.warn(); break;
+    case 'hatch': if (sim.t - lastHatchPop > 2) { lastHatchPop = sim.t; pop('HATCHED!', e.x, 2.5, e.z, 'bad'); } break;
+    case 'bossDie': sfx.bossDie(e.size > 1.6); buzzPhone([30, 40, 90]); break;
     case 'slam': sfx.slam(); buzzPhone([30, 40, 70]); if (e.killed > 8) pop(`−${e.killed}`, e.x, 1.5, e.z, 'bad'); break;
     case 'champ': sfx.champ(); buzzPhone(40); pop('ROYAL BEE!', e.x, 2.5, 3, 'royal'); break;
     case 'hiveHit': sfx.hive(); buzzPhone(25); gsap.fromTo('#hPips', { x: -6 }, { x: 0, duration: 0.4, ease: 'elastic.out(1,0.3)' }); break;
@@ -306,7 +353,7 @@ function onEvent(e) {
 function flushAggr() {
   if (!sim) return;
   if (aggr.nest >= 1) { pop(`−${Math.round(aggr.nest)}`, aggr.x * 0.4, 3.2, S.L - 3, 'dmg'); aggr.nest = 0; }
-  if (aggr.boss >= 1) { pop(`−${Math.round(aggr.boss)}`, sim.boss ? sim.boss.x : 0, 5, sim.boss ? sim.boss.z : 40, 'dmg'); aggr.boss = 0; }
+  if (aggr.boss >= 1) { pop(`−${Math.round(aggr.boss)}`, aggr.x * 0.5, 5, aggr.z || 40, 'dmg'); aggr.boss = 0; }
 }
 
 function finish() {
@@ -320,8 +367,17 @@ function finish() {
     save.unlocked = Math.max(save.unlocked, Math.min(LEVEL_COUNT, level.n + 1));
   } else { sfx.lose(); buzzPhone(200); }
   save.coins += coins; persist();
+  let delay = win ? 1100 : 900;
+  if (win && level.boss) {
+    const big = !!level.big, lb = sim.bosses[0];
+    delay = big ? 3100 : 2100;
+    world.celebrate(lb ? lb.x : 0, lb ? Math.max(lb.z, 20) : 40, big);
+    flash(big ? '#ffe9a0' : '#ffffff', big ? 0.9 : 0.6, big ? 1.1 : 0.8);
+    banner(big ? 'VICTORY' : 'DEFEATED', level.boss.name, 'winb');
+    gsap.timeline().to({}, { duration: 0 }).add(() => { ts = 1; }).to(tsObj, { v: 0.3, duration: 0.35, ease: 'power2.out' }, 0).to(tsObj, { v: 1, duration: big ? 1.6 : 1.0, ease: 'power2.inOut' }, big ? 1.1 : 0.7);
+  }
   setTimeout(() => {
-    $('#rTitle').textContent = win ? (level.boss ? (level.n === 35 ? 'Empress Defeated!' : 'Queen Defeated!') : 'Meadow Saved!') : sim.t >= level.timeLimit ? 'Out of Time!' : 'Hive Overrun!';
+    $('#rTitle').textContent = win ? (level.big ? 'BIG BOSS DOWN!' : level.boss ? `${level.boss.name} Defeated!` : ['Meadow Saved!', 'Forest Cleared!', 'Canyon Crossed!', 'Peak Conquered!', 'Cavern Cleared!', 'Garden Saved!', 'Hive Defended!'][level.world]) : sim.t >= level.timeLimit ? 'Out of Time!' : 'Hive Overrun!';
     $('#result .card').classList.toggle('lose', !win);
     $('#rSub').textContent = win ? `${sim.t.toFixed(1)}s · peak swarm ${sim.stats.peak} · hive ${sim.hive.hp}/${sim.hive.max}` : 'Multiply harder, dodge the traps, or grab an upgrade!';
     $('#rNext').style.display = win && level.n < LEVEL_COUNT ? '' : 'none';
@@ -332,7 +388,7 @@ function finish() {
     for (let i = 0; i < 3; i++) if (i < st) gsap.delayedCall(0.45 + i * 0.28, () => { stars[i].classList.add('on'); gsap.fromTo(stars[i], { scale: 2.2, rotation: -30 }, { scale: 1, rotation: 0, duration: 0.55, ease: 'back.out(2.4)' }); sfx.star(i); buzzPhone(12); });
     const o = { v: 0 }, el = $('#rCoins');
     gsap.to(o, { v: coins, duration: 0.9, delay: 0.5 + st * 0.28, ease: 'power2.out', onUpdate: () => { el.textContent = '+' + Math.round(o.v); sfx.coin(); }, onComplete: () => { refreshChrome(); gsap.fromTo('.rcoins', { scale: 1.25 }, { scale: 1, duration: 0.4, ease: 'back.out(3)' }); } });
-  }, win ? 1100 : 900);
+  }, delay);
 }
 $('#rNext').onclick = () => { tap(); startLevel(Math.min(LEVEL_COUNT, level.n + 1)); };
 $('#rRetry').onclick = () => { tap(); startLevel(level.n); };
@@ -387,7 +443,7 @@ function frame(now) {
     aggrT += dt; if (aggrT > 0.28) { aggrT = 0; flushAggr(); }
     hudTick();
     if (sim.result && !resultShown) finish();
-    world.update(sim, dt, holding);
+    world.update(sim, dt * ts, holding);
   } else if (attract) {
     acc += dt;
     let n = 0;
@@ -409,9 +465,9 @@ function frame(now) {
 
 // ---------- test hooks ----------
 window.__hr = {
-  state: () => ({ mode, level: level?.n, result: sim?.result || null, units: sim?.units.length || 0, enemies: sim?.enemies.length || 0, aim: sim?.aimX ?? 0, hp: sim ? Math.ceil((sim.nest || sim.boss).hp) : 0, hive: sim?.hive.hp, t: sim?.t || 0, paused, stars: sim ? S.starsFor(sim) : 0 }),
+  state: () => ({ mode, level: level?.n, result: sim?.result || null, units: sim?.units.length || 0, enemies: sim?.enemies.length || 0, aim: sim?.aimX ?? 0, hp: sim ? Math.ceil(sim.nest ? sim.nest.hp : S.bossBar(sim).hp) : 0, bosses: sim ? sim.bosses.filter((b) => !b.dead).length : 0, hive: sim?.hive.hp, t: sim?.t || 0, paused, stars: sim ? S.starsFor(sim) : 0 }),
   botAim: () => { if (!sim) return 0; const a = sim.aimX; botTick(sim); const b = sim.aimX; sim.aimX = a; return b; },
-  startLevel, goMenu, openMap, openShop,
+  startLevel: (n) => startLevel(n), goMenu, openMap, openShop, LEVELS, bossEvents: () => 0,
   setBot: (v) => { bot = v; },
   save: () => save,
   setSave: (o) => { Object.assign(save, o); persist(); refreshChrome(); },
