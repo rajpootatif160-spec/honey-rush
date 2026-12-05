@@ -3,7 +3,7 @@ import { mulberry32, NONE, EMBER, FROST, BLOOM, counterOf } from './sim.js';
 import { HP_TABLE, VARIANTS } from './hptable.js';
 
 export const MECHANICS = [
-  { n: 1, key: 'basic', title: 'Aim & multiply', hint: 'Hold and drag to aim the hive. Fly through green gates to multiply your bees!' },
+  { n: 1, key: 'basic', title: 'Aim & multiply', hint: 'Hold and drag to aim the hive. Fly through blue gates to multiply your bees, and smash the hornet nest!' },
   { n: 3, key: 'trap', title: 'Trap gates', hint: 'Red gates are traps: ÷ halves your swarm and − swallows bees. Steer around them!' },
   { n: 5, key: 'boss', title: 'Hornet Queen', hint: 'The Queen slams the ground where your swarm is thickest. Shift your aim before the red ring lands!' },
   { n: 6, key: 'move', title: 'Drifting gates', hint: 'Some gates drift side to side. Lead your aim to stay in them.' },
