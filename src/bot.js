@@ -32,6 +32,13 @@ export function botAim(s) {
       const tc = s.t + (sw.z - LAUNCH_Z) / UNIT_SPEED, p = sawPos(sw, tc);
       if (Math.abs(p.x - x) < sw.r + 0.6) v -= 2.5;
     }
+    if (s.bosses) {
+      for (const B of s.bosses) {
+        const S = B.slam; if (B.dead || !S) continue;
+        if (S.kind === 'line') { if (Math.abs(x - (S.gapX || 0)) > (S.gapW || 3) / 2 - 0.4) v -= 4.2; }
+        else if (Math.abs(x - S.x) < B.radius + 0.5) v -= 5;
+      }
+    }
     v -= Math.abs(x - s.aimX) * 0.004;
     if (v > bestV) { bestV = v; best = x; }
   }

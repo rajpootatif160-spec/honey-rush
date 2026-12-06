@@ -1,7 +1,7 @@
-// Calibrates all 300 levels against the simple bot (8 worker processes). Writes src/hptable.js.
-//  nests:  pick the layout variant whose bot damage follows a smooth curve, HP = bot damage by target time x 0.82
-//  bosses: pick a variant, then binary-search the boss HP pool so the bot wins right around the target time
-//          (mini x0.9 of the limit, BIG x1.0 so they are genuinely tight without upgrades)
+// Calibrates all 300 levels against the skilled bot (8 workers). Writes src/hptable.js.
+//  nests:  pick a layout whose upgraded-bot damage follows a smooth curve; HP sits close to that damage
+//          (tutorial levels stay easier and are measured with no upgrades).
+//  bosses: binary-search the largest pool the bot still beats, then sit a thin margin under that limit.
 import fs from 'fs';
 import { fork } from 'child_process';
 import { fileURLToPath } from 'url';
@@ -9,13 +9,14 @@ import { makeLevel, LEVEL_COUNT, expectedUpgrades, bossHpCurve } from '../src/le
 import { createSim, step } from '../src/sim.js';
 import { botTick } from '../src/bot.js';
 const dt = 1 / 60;
-const wantNest = (n) => (n <= 35 ? 1400 + n * 170 : Math.min(7400, 5800 + 6 * (n - 35)));
-function measure(lv) {
+const wantNest = (n) => (n <= 3 ? 900 + n * 80 : n <= 35 ? 1600 + n * 190 : Math.min(16000, 8500 + 28 * (n - 35)));
+const nestFactor = (n) => (n <= 3 ? 0.70 : n <= 10 ? 0.88 : 0.94);
+function measure(lv, up) {
   const big = 1e9;
-  const s = createSim({ ...lv, nestHp: big, timeLimit: 1e9 });
+  const s = createSim({ ...lv, nestHp: big, timeLimit: 1e9 }, { upgrades: up });
   let k = 0;
   while (s.t < lv.target && !s.result) { if (k++ % 15 === 0) botTick(s); step(s, dt); }
-  return { dmg: big - s.nest.hp, hive: s.hive.hp, peak: s.stats.peak };
+  return { dmg: big - (s.nest ? s.nest.hp : 0), hive: s.hive.hp, peak: s.stats.peak, result: s.result };
 }
 function bossRun(n, v, hp) {
   const lv = makeLevel(n, v, hp), s = createSim(lv, { upgrades: expectedUpgrades(n) });
@@ -28,43 +29,46 @@ function bossHp(n, v) {
   let lo = 200, hi = 80000;
   for (let i = 0; i < 11; i++) {
     const mid = Math.sqrt(lo * hi), r = bossRun(n, v, Math.round(mid));
-    if (r.win && r.t <= tgt && r.hive >= 8) lo = mid; else hi = mid;
+    // thin margin: win before 1.08x target with at least 2 hive left
+    if (r.win && r.t <= tgt * 1.08 && r.hive >= 2) lo = mid; else hi = mid;
   }
   return Math.round((lo * 0.97) / 10) * 10;
 }
 function doLevel(n) {
   if (n % 5 === 0) {
-    // botMax = the largest HP pool the bot (with the upgrades a player would have) still beats; pick the variant with the most headroom
     const S = bossHpCurve(n);
     let best = null;
-    for (let v = 0; v < 24; v++) {
+    for (let v = 0; v < 12; v++) {
       const mx = bossHp(n, v);
       if (!best || mx > best.mx) best = { v, mx };
-      if (mx >= S * 1.05) break;
+      if (mx >= S * 1.02) break;
     }
-    let hp = Math.round(Math.min(S, best.mx * 0.92) / 10) * 10, r = bossRun(n, best.v, hp);
-    for (let k = 0; k < 10 && !(r.win && r.hive >= 8); k++) { hp = Math.round((hp * 0.92) / 10) * 10; r = bossRun(n, best.v, hp); }
+    const frac = n % 20 === 0 ? 0.90 : 0.86;
+    let hp = Math.round(Math.min(S, best.mx * frac) / 10) * 10, r = bossRun(n, best.v, hp);
+    for (let k = 0; k < 12 && !(r.win && r.hive >= 2); k++) { hp = Math.round((hp * 0.93) / 10) * 10; r = bossRun(n, best.v, hp); }
     return { n, v: best.v, hp, info: `boss S=${S} botMax=${best.mx} win=${r.win} t=${r.t.toFixed(0)} hive=${r.hive}` };
   }
   const want = wantNest(n);
+  const up = n <= 3 ? { fire: 0, start: 0, champ: 0 } : expectedUpgrades(n);
   let best = null;
-  for (let v = 0; v < 24; v++) {
-    const lv = makeLevel(n, v, 1e9), m = measure(lv);
-    const score = m.hive < 10 ? 1e9 : Math.abs(Math.log(Math.max(1, m.dmg) / want));
+  for (let v = 0; v < 16; v++) {
+    const lv = makeLevel(n, v, 1e9), m = measure(lv, up);
+    const dead = m.result === 'lose' || m.hive < (n <= 3 ? 8 : 3);
+    const score = dead ? 1e9 : Math.abs(Math.log(Math.max(1, m.dmg) / want));
     if (!best || score < best.score) best = { v, score, ...m };
     if (score < 0.12) break;
   }
-  return { n, v: best.v, hp: Math.max(200, Math.round((best.dmg * 0.82) / 10) * 10), info: `dmg ${Math.round(best.dmg)} want ${want} peak ${best.peak} hive ${best.hive}` };
+  const hp = Math.max(n <= 3 ? 200 : 400, Math.round((best.dmg * nestFactor(n)) / 10) * 10);
+  return { n, v: best.v, hp, info: `dmg ${Math.round(best.dmg)} want ${want} peak ${best.peak} hive ${best.hive}` };
 }
 const me = fileURLToPath(import.meta.url);
 if (process.argv[2] === 'worker') {
   const k = +process.argv[3], K = +process.argv[4];
-  for (let n = 1 + k; n <= LEVEL_COUNT; n += K) { if (process.env.BOSSES && n % 5) continue; process.send(doLevel(n)); }
+  for (let n = 1 + k; n <= LEVEL_COUNT; n += K) process.send(doLevel(n));
   process.exit(0);
 } else {
   const K = 8, res = [];
-  if (process.env.BOSSES) { const prev = await import('../src/hptable.js'); prev.HP_TABLE.forEach((hp, i) => { if ((i + 1) % 5) res[i] = { n: i + 1, v: prev.VARIANTS[i], hp, info: 'kept' }; }); }
-  let done = process.env.BOSSES ? 240 : 0;
+  let done = 0;
   for (let k = 0; k < K; k++) {
     const c = fork(me, ['worker', String(k), String(K)]);
     c.on('message', (m) => { res[m.n - 1] = m; done++; if (done % 20 === 0) console.log('done', done); });
@@ -72,7 +76,7 @@ if (process.argv[2] === 'worker') {
   }
   function write() {
     for (const m of res) if (m.n % 5 === 0 || m.n < 40 || m.n % 25 === 0) console.log(m.n, 'v', m.v, 'hp', m.hp, m.info);
-    fs.writeFileSync(new URL('../src/hptable.js', import.meta.url), `// Generated by tests/calibrate.mjs: layout variant per level; HP = bot damage by target time x 0.82 (nests) or bot-balanced boss pool.\nexport const HP_TABLE = ${JSON.stringify(res.map((m) => m.hp))};\nexport const VARIANTS = ${JSON.stringify(res.map((m) => m.v))};\n`);
+    fs.writeFileSync(new URL('../src/hptable.js', import.meta.url), `// Generated by tests/calibrate.mjs: layout variant per level; nest HP ~ bot damage x factor, bosses a thin margin under botMax.\nexport const HP_TABLE = ${JSON.stringify(res.map((m) => m.hp))};\nexport const VARIANTS = ${JSON.stringify(res.map((m) => m.v))};\n`);
     console.log('written');
   }
 }

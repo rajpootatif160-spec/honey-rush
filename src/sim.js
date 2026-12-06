@@ -66,7 +66,7 @@ export function createSim(level, opts = {}) {
     bosses: [], boss: null, bossSeq: 0, bossMax: 0,
     hive: { hp: level.hiveHp, max: level.hiveHp },
     fireEvery: 0.22 * Math.pow(0.92, up.fire), fireT: 0,
-    champ: 0, champNeed: Math.max(12, Math.round(level.champNeed * Math.pow(0.88, up.champ))), champOn: !!level.champ,
+    champ: 0, champNeed: Math.max(40, Math.round((level.champNeed || 80) * Math.pow(0.94, up.champ))), champOn: !!level.champ, champCD: 0,
     spawnT: level.enemy.delay, spawnIdx: 0,
     result: null, stats: { fired: 0, kills: 0, peak: 0, champs: 0 },
     events: opts.events ? [] : null,
@@ -118,7 +118,7 @@ function bossDie(s, B) {
   if (B.split && B.splitLeft > 0 && s.bosses.filter((b) => !b.dead).length < 9) {
     const kids = [], sp = B.split;
     for (let k = 0; k < sp.n; k++) {
-      const bias = (k - (sp.n - 1) / 2) * 3.4;
+      const bias = (k - (sp.n - 1) / 2) * 2.0;
       const c = mkBoss(s, { ...B.spec, hp: Math.max(40, Math.round(B.maxhp * sp.frac)), speed: B.speed * 1.07, atkEvery: Math.max(1.4, B.atkEvery * 0.9), bias }, 0, 1, {
         size: B.size * sp.shrink, hp: Math.max(40, Math.round(B.maxhp * sp.frac)), maxhp: Math.max(40, Math.round(B.maxhp * sp.frac)), x: Math.max(-3.2, Math.min(3.2, B.x + bias * 0.6)), z: B.z, gen: B.gen + 1, splitLeft: B.splitLeft - 1, split: sp,
         radius: B.radius * 0.9, atkT: 1.6 + k * 0.5, shield: 0.8, speed: B.speed * 1.07, atkEvery: Math.max(1.4, B.atkEvery * 0.9), bias,
@@ -134,12 +134,12 @@ function bossStep(s, dt) {
   const rng = s.rng, lead = s.bosses.filter((b) => !b.dead && !b.bound), many = lead.length > 1;
   const alive = s.bosses.filter((b) => !b.dead);
   for (const B of alive) {
-    B.z = Math.max(1.5, B.z - B.speed * dt * (B.shield > 0 ? 0.35 : 1));
+    B.z = Math.max(B.bound ? 1.5 : 20, B.z - B.speed * dt * (B.shield > 0 ? 0.35 : 1));
     B.shield = Math.max(0, B.shield - dt);
     let sx = 0, cnt = 0;
     for (const u of s.units) if (!u.dead && u.z > B.z - 10 && u.z < B.z) { sx += u.x; cnt++; }
     const tx = cnt ? sx / cnt : s.aimX;
-    const want = clampN(many ? tx * 0.5 + B.bias : tx + B.bias * 0.4, -HALF + 1.8, HALF - 1.8);
+    const want = clampN(many ? tx * 0.8 + B.bias * 0.35 : tx + B.bias * 0.4, -HALF + 1.8, HALF - 1.8);
     B.x += clampN(want - B.x, -1.2 * dt, 1.2 * dt);
     const sp = B.spec;
     if (sp.phases && B.phase < sp.phases.length && B.hp <= B.maxhp * sp.phases[B.phase]) {
@@ -169,10 +169,14 @@ function bossStep(s, dt) {
         const a = plan[B.atkN % plan.length];
         if (a === 'summon') { summon(s, B, (sp.summon || 3) + B.phase); B.atkT = 1.2; }
         else {
-          B.atkT = B.twin && B.atkN % 2 === 1 ? 0.7 : B.atkEvery;
-          if (a === 'line') { const gx = clampN(tx + (rng() - 0.5) * 3, -HALF + 2, HALF - 2); B.slam = { kind: 'line', x: 0, z: Math.max(6, B.z - 6), gapX: gx, gapW: 3.6, t: B.tele * 1.25, T: B.tele * 1.25 }; }
-          else B.slam = { kind: 'circle', x: clampN(tx, -HALF + 1, HALF - 1), z: Math.max(3, B.z - 5.5), t: B.tele, T: B.tele };
-          ev(s, { type: 'slamWarn', id: B.id, x: B.slam.x, z: B.slam.z, kind: B.slam.kind, gapX: B.slam.gapX, gapW: B.slam.gapW, r: B.radius, T: B.slam.T });
+          const busy = s.bosses.filter((b) => !b.dead && b.slam).length;
+          if (busy >= 2) { B.atkT = 0.35; B.atkN--; }
+          else {
+            B.atkT = B.twin && B.atkN % 2 === 1 ? 0.7 : B.atkEvery;
+            if (a === 'line') { const gx = clampN(tx + (rng() - 0.5) * 3, -HALF + 2, HALF - 2); B.slam = { kind: 'line', x: 0, z: Math.max(6, B.z - 6), gapX: gx, gapW: 3.6, t: B.tele * 1.25, T: B.tele * 1.25 }; }
+            else B.slam = { kind: 'circle', x: clampN(tx, -HALF + 1, HALF - 1), z: Math.max(3, B.z - 5.5), t: B.tele, T: B.tele };
+            ev(s, { type: 'slamWarn', id: B.id, x: B.slam.x, z: B.slam.z, kind: B.slam.kind, gapX: B.slam.gapX, gapW: B.slam.gapW, r: B.radius, T: B.slam.T });
+          }
         }
       }
     }
@@ -199,9 +203,10 @@ function bossStep(s, dt) {
       if (B.dead || B.shield > 0) continue;
       const dx = u.x - B.x, dz = u.z - B.z, rr = B.r + (u.champ ? 0.9 : 0.3);
       if (dx * dx + dz * dz > rr * rr) continue;
-      const m = mult(u.e, B.e), dmg = (u.champ ? 30 : u.pow) * m;
-      if (!B.bound) s.bossDealt = (s.bossDealt || 0) + Math.min(B.hp, dmg);
-      B.hp -= dmg; u.dead = true;
+      const m = mult(u.e, B.e), dmg = (u.champ ? 30 : u.pow) * m, dealt = Math.min(B.hp, dmg);
+      if (!B.bound) s.bossDealt = (s.bossDealt || 0) + dealt;
+      chargeChamp(s, dealt * 0.03);
+      B.hp -= dealt; u.dead = true;
       ev(s, { type: 'bossHit', id: B.id, x: u.x, z: u.z, m, champ: u.champ });
       if (B.hp <= 0) bossDie(s, B);
       break;
@@ -219,11 +224,16 @@ export function spawnUnit(s, x, z, e, vx = 0, mask = 0) {
   return u;
 }
 
+function chargeChamp(s, amt) {
+  if (!s.champOn || s.result || amt <= 0) return;
+  s.champ = Math.min(s.champNeed, s.champ + amt);
+}
 export function launchChampion(s) {
-  if (!s.champOn || s.champ < s.champNeed || s.result) return false;
+  if (!s.champOn || s.champ < s.champNeed || s.result || s.champCD > 0) return false;
   s.champ = 0;
+  s.champCD = 10;
   const u = spawnUnit(s, s.aimX, LAUNCH_Z, NONE);
-  if (!u) return false;
+  if (!u) { s.champ = s.champNeed; s.champCD = 0; return false; }
   u.champ = true; u.hp = 30; u.pow = 3;
   s.stats.champs++;
   ev(s, { type: 'champ', x: u.x, z: u.z });
@@ -240,6 +250,7 @@ function enemySpec(s) {
 export function step(s, dt) {
   if (s.result) return;
   s.t += dt;
+  if (s.champCD > 0) s.champCD = Math.max(0, s.champCD - dt);
   const lv = s.level, rng = s.rng;
 
   // 1. launcher auto-fire
@@ -350,9 +361,11 @@ export function step(s, dt) {
         const re = en.big ? 0.75 : 0.38, dx = u.x - en.x, dz = u.z - en.z, rr = ru + re;
         if (dx * dx + dz * dz > rr * rr) continue;
         const m = mult(u.e, en.e);
-        en.hp -= u.pow * m;
+        const dealt = Math.min(en.hp, u.pow * m);
+        en.hp -= dealt;
         if (u.champ) u.hp -= en.big ? 4 : 1; else u.dead = true;
-        if (en.hp <= 0) { en.dead = true; s.stats.kills++; if (s.champOn) s.champ = Math.min(s.champNeed, s.champ + (en.big ? 4 : 1)); ev(s, { type: 'kill', x: en.x, z: en.z, e: en.e, big: en.big, m }); }
+        chargeChamp(s, dealt * 0.3 + (en.hp <= 0 ? (en.big ? 2 : 0.6) : 0));
+        if (en.hp <= 0) { en.dead = true; s.stats.kills++; ev(s, { type: 'kill', x: en.x, z: en.z, e: en.e, big: en.big, m }); }
         else ev(s, { type: 'hit', x: en.x, z: en.z, e: u.e, m });
         if (u.champ && u.hp <= 0) u.dead = true;
         if (u.dead) break outer;
@@ -394,13 +407,13 @@ export function step(s, dt) {
 export function starsFor(s) {
   if (s.result !== 'win') return 0;
   let st = 1;
-  if (s.hive.hp >= s.hive.max * 0.5) st++;
-  if (s.hive.hp >= s.hive.max * 0.8 && s.t <= s.level.par) st++;
+  if (s.hive.hp >= s.hive.max * 0.7) st++;
+  if (s.hive.hp >= s.hive.max * 0.9 && s.t <= (s.level.target || s.level.par)) st++;
   return st;
 }
 export function coinsFor(s) {
   const st = starsFor(s);
-  if (s.result === 'win') return 20 + s.level.n * 4 + st * 10 + (s.level.boss ? (s.level.big ? 150 : 40) : 0);
+  if (s.result === 'win') return 12 + s.level.n * 2 + st * 8 + (s.level.boss ? (s.level.big ? 80 : 25) : 0);
   const bb = s.nest ? null : bossBar(s), prog = s.nest ? 1 - s.nest.hp / s.nest.maxhp : 1 - bb.hp / bb.max;
-  return 5 + Math.round(prog * 15);
+  return 3 + Math.round(prog * 8);
 }

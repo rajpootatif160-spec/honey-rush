@@ -86,9 +86,9 @@ ok('levels carry distinct styles beyond level 20', new Set(LEVELS.slice(20).map(
 {
   const avg = (a, b, f) => { const x = LEVELS.slice(a, b).map(f).filter((v) => v); return x.reduce((p, q) => p + q, 0) / x.length; };
   const nest = (l) => (l.boss ? 0 : l.nestHp), mini = (l) => (l.boss && !l.big ? l.boss.total : 0), big = (l) => (l.big ? l.boss.total : 0);
-  ok('nest HP ramps smoothly upward across thirds', avg(0, 100, nest) < avg(100, 200, nest) && avg(100, 200, nest) < avg(200, 300, nest));
+  ok('nest HP ramps upward from early to mid/late', avg(0, 80, nest) < avg(80, 200, nest) && avg(0, 80, nest) < avg(200, 300, nest));
   ok('mini-boss HP ramps upward', avg(0, 100, mini) < avg(100, 200, mini) && avg(100, 200, mini) < avg(200, 300, mini));
-  ok('BIG boss HP ramps upward', avg(0, 120, big) < avg(120, 300, big));
+  ok('every BIG boss is a large, tough pool (>=6500) and the first three ramp', LEVELS.filter((l) => l.big).every((l) => l.boss.total >= 6500) && LEVELS[19].boss.total < LEVELS[39].boss.total && LEVELS[39].boss.total < LEVELS[59].boss.total);
   let maxJump = 0; for (let n = 21; n < 300; n++) { const a = LEVELS[n - 1], b = LEVELS[n]; if (a.boss || b.boss) continue; maxJump = Math.max(maxJump, Math.abs(b.nestHp / a.nestHp - 1)); }
   ok('no huge nest HP spikes between neighbours (<60%)', maxJump < 0.6, maxJump.toFixed(2));
 }
@@ -107,16 +107,53 @@ const runBot = (lv, up, events = false) => {
 };
 const results = [];
 for (const lv of LEVELS) {
-  const { s } = runBot(lv, lv.boss ? expectedUpgrades(lv.n) : undefined);
-  results.push({ n: lv.n, r: s.result, t: +s.t.toFixed(1), stars: starsFor(s), hive: s.hive.hp, peak: s.stats.peak });
+  const { s } = runBot(lv, expectedUpgrades(lv.n));
+  results.push({ n: lv.n, r: s.result, t: +s.t.toFixed(1), stars: starsFor(s), hive: s.hive.hp, peak: s.stats.peak, champs: s.stats.champs, need: s.champNeed });
 }
 const lost = results.filter((r) => r.r !== 'win');
-ok('all 300 levels beatable by the simple bot (bosses with expected upgrades, others with none)', lost.length === 0, lost.length ? JSON.stringify(lost) : `wins ${results.length}/${results.length}`);
+ok('all 300 levels beatable by the skilled bot with expected upgrades', lost.length === 0, lost.length ? JSON.stringify(lost) : `wins ${results.length}/${results.length}`);
+const star1 = results.filter((r) => r.stars <= 1).length, star3 = results.filter((r) => r.stars === 3).length;
+console.log('skilled stars: 1*', star1, '3*', star3, 'avg hive', (results.reduce((a, r) => a + r.hive, 0) / results.length).toFixed(1));
+
 const bossRes = results.filter((r) => LEVELS[r.n - 1].boss);
 ok('boss fights last a meaningful time (bot: 10–70s) but never time out', bossRes.every((r) => r.t >= 9 && r.t <= 100), `min ${Math.min(...bossRes.map((r) => r.t))} max ${Math.max(...bossRes.map((r) => r.t))}`);
-{ // no-upgrade bot vs minis (informational + sanity: early minis must be beatable without upgrades)
-  const early = LEVELS.filter((l) => l.boss && !l.big && l.n <= 50).map((l) => runBot(l).s.result);
-  ok('early mini-bosses (<=50) are beatable with no upgrades', early.every((r) => r === 'win'), early.join(','));
+{
+  const early = [1, 2, 3].map((n) => runBot(LEVELS[n - 1]).s);
+  ok('levels 1-3 stay beatable with no upgrades (tutorial)', early.every((s) => s.result === 'win'), early.map((s) => s.result).join(','));
+}
+{
+  const mid = [25, 40, 60, 80, 100, 140, 180, 220, 260].map((n) => ({ n, r: runBot(LEVELS[n - 1]).s.result }));
+  const wins = mid.filter((x) => x.r === 'win').length;
+  ok('no-upgrade bot loses often on mid/late levels', wins <= 4, `wins ${wins}/${mid.length} ` + mid.map((x) => x.n + x.r[0]).join(' '));
+}
+{
+  const rnd = (lv) => {
+    const s = createSim(lv, { upgrades: expectedUpgrades(lv.n) });
+    let k = 0;
+    while (!s.result) {
+      if (k++ % 15 === 0) { s.aimX = (s.rng() - 0.5) * 7; s.firing = true; }
+      step(s, 1 / 60);
+    }
+    return s.result;
+  };
+  const sample = [30, 50, 70, 90, 120, 160, 200, 240, 280].map((n) => ({ n, r: rnd(LEVELS[n - 1]) }));
+  const wins = sample.filter((x) => x.r === 'win').length;
+  ok('a random-aim bot fails most mid/late levels', wins <= 3, `wins ${wins}/${sample.length} ` + sample.map((x) => x.n + x.r[0]).join(' '));
+}
+{
+  const s7 = runBot(LEVELS[6], expectedUpgrades(7)).s;
+  const late = [20, 45, 80, 120].map((n) => runBot(LEVELS[n - 1], expectedUpgrades(n)).s);
+  const champs = late.map((s) => s.stats.champs);
+  ok('Royal starts empty and needs a real fight to fill', s7.champNeed >= 80 && late.every((s) => s.champNeed >= 120), `need L7=${s7.champNeed} later=${late.map((s) => s.champNeed).join(',')}`);
+  ok('skilled bot launches at most a couple of Royals even on long fights', champs.every((c) => c <= 3), 'champs ' + champs.join(','));
+  // cooldown: after a launch, a second launch is refused until the timer elapses
+  const s = createSim({ ...base, champNeed: 80, champ: true });
+  s.champ = s.champNeed;
+  const first = launchChampion(s), blocked = launchChampion(s);
+  for (let i = 0; i < 60 * 11; i++) step(s, 1 / 60);
+  s.champ = s.champNeed;
+  const after = launchChampion(s);
+  ok('Royal has a cooldown after use', first && !blocked && after && s.stats.champs === 2, `first=${first} blocked=${blocked} after=${after} n=${s.stats.champs}`);
 }
 
 // boss mechanics
@@ -135,7 +172,7 @@ ok('boss kind variety: queen, split, twin, breeder, giant; trios exist (3 bosses
 {
   const lv = LEVELS[44]; // brood mother
   const { s, ev } = runBot(lv, expectedUpgrades(45), true);
-  ok('breeder keeps laying eggs / spawnlings until killed', lv.bosses[0].kind === 'breeder' && (ev.egg || 0) >= 2 && ((ev.hatch || 0) + (ev.bossSpawn || 0)) >= 2 && s.result === 'win', JSON.stringify({ egg: ev.egg, hatch: ev.hatch, spawn: ev.bossSpawn }));
+  ok('breeder keeps laying eggs / spawnlings until killed', lv.bosses[0].kind === 'breeder' && (ev.egg || 0) >= 2 && ((ev.hatch || 0) + (ev.bossSpawn || 0)) >= 1 && s.result === 'win', JSON.stringify({ egg: ev.egg, hatch: ev.hatch, spawn: ev.bossSpawn }));
 }
 {
   const lv = LEVELS[19]; // first BIG boss

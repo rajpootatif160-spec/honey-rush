@@ -8,7 +8,7 @@ export const MECHANICS = [
   { n: 3, key: 'trap', title: 'Trap gates', hint: 'Red gates are traps: ÷ halves your swarm and − swallows bees. Steer around them!' },
   { n: 5, key: 'boss', title: 'Hornet Queen', hint: 'The Queen slams the ground where your swarm is thickest. Shift your aim before the red ring lands!' },
   { n: 6, key: 'move', title: 'Drifting gates', hint: 'Some gates drift side to side. Lead your aim to stay in them.' },
-  { n: 7, key: 'champ', title: 'Royal Bee', hint: 'Every hornet you pop charges the crown. When it glows, tap ROYAL to launch a giant Royal Bee!' },
+  { n: 7, key: 'champ', title: 'Royal Bee', hint: 'Damage and ko’s charge the crown — it takes a real fight to fill. When it glows, tap ROYAL to launch a giant Royal Bee. After each launch it needs a moment before you can send another.' },
   { n: 8, key: 'elem', title: 'Nectar colors', hint: 'Color gates dye your swarm. Ember burns Bloom, Bloom drinks Frost, Frost douses Ember. Match the counter for double damage!' },
   { n: 11, key: 'wall', title: 'Wax walls', hint: 'Wax walls block the lane until enough bees smash them. Multiply first, then break through!' },
   { n: 13, key: 'saw', title: 'Thorn wheels', hint: 'Spinning thorn wheels shred bees. Time your stream through the gaps.' },
@@ -31,22 +31,23 @@ const gate = (spec, x, w, z, extra = {}) => ({ ...P(spec), x, w, z, ...extra });
 const pick = (r, a) => a[Math.floor(r() * a.length)];
 
 function goodSpec(n, r) {
-  const pool = n < 4 ? ['x2', '+1', 'x2', '+2'] : n < 12 ? ['x2', '+1', '+2', 'x3', 'x2'] : n < 40 ? ['x2', '+2', 'x3', '+3', 'x3', 'x2'] : n < 90 ? ['x2', '+3', 'x3', 'x4', 'x3', '+2'] : ['x3', '+3', 'x4', 'x5', 'x3', '+4'];
+  const pool = n < 4 ? ['x2', '+1', 'x2', '+2'] : n < 12 ? ['x2', '+1', '+2', 'x2'] : n < 40 ? ['x2', '+2', 'x3', '+2', 'x2'] : n < 90 ? ['x2', '+3', 'x3', 'x2', '+2'] : ['x2', '+3', 'x3', 'x4', '+3', 'x2'];
   return pick(r, pool);
 }
-function okSpec(n, r) { return pick(r, n < 10 ? ['+1', 'x2', '+1'] : n < 60 ? ['+1', 'x2', '+2'] : ['+2', 'x2', '+3']); }
-function trapSpec(n, r) { return pick(r, n < 10 ? ['/2', `-${10 + n}`] : n < 40 ? ['/2', '/3', `-${15 + n * 2}`] : ['/2', '/3', '/4', `-${60 + Math.min(n, 120)}`]); }
+function okSpec(n, r) { return pick(r, n < 10 ? ['+1', 'x2', '+1'] : n < 60 ? ['+1', 'x2', '+1'] : ['+2', 'x2', '+2']); }
+function trapSpec(n, r) { return pick(r, n < 10 ? ['/2', `-${12 + n}`] : n < 40 ? ['/2', '/3', `-${20 + n * 2}`] : ['/2', '/3', '/4', `-${80 + Math.min(n, 140)}`]); }
 
 function buildRow(n, kind, z, r, mainE, out, gs) {
   const side = kind === 'pair' && r() < 0.3 ? -gs : gs; // gs: the side of the 'golden' path for this stretch
   switch (kind) {
-    case 'pair': { // a strong and a weaker gate
-      const a = goodSpec(n, r), b = okSpec(n, r);
-      out.gates.push(gate(a, -2.5 * side, 4.4, z), gate(b, 2.5 * side, 4.4, z));
+    case 'pair': { // a strong and a weaker gate; after the tutorial the better gate is a bit narrower
+      const a = goodSpec(n, r), b = okSpec(n, r), gw = n < 4 ? 4.4 : 3.8;
+      out.gates.push(gate(a, -2.6 * side, gw, z), gate(b, 2.6 * side, 4.4, z));
       break;
     }
     case 'trap': {
-      out.gates.push(gate(goodSpec(n, r), -2.5 * side, 4.4, z), gate(trapSpec(n, r), 2.5 * side, 4.4, z));
+      const gw = n < 4 ? 4.4 : 3.6, tw = n < 4 ? 4.4 : 5.0;
+      out.gates.push(gate(goodSpec(n, r), -2.7 * side, gw, z), gate(trapSpec(n, r), 2.4 * side, tw, z));
       break;
     }
     case 'trio': {
@@ -55,8 +56,8 @@ function buildRow(n, kind, z, r, mainE, out, gs) {
       break;
     }
     case 'move': {
-      out.gates.push(gate(n < 12 ? 'x3' : pick(r, ['x3', '+3']), 0, 3.2, z, { move: { amp: 3.2, speed: 0.9 + Math.min(n, 60) * 0.015, phase: r() * 6 } }));
-      if (n >= 9 && r() < 0.5) out.gates.push(gate(trapSpec(n, r), 0, 2.6, z + 3.2, { move: { amp: 3.4, speed: 1.3, phase: r() * 6 } }));
+      out.gates.push(gate(n < 12 ? 'x3' : pick(r, ['x3', '+3', 'x2']), 0, 3.0, z, { move: { amp: 3.4, speed: 1.0 + Math.min(n, 60) * 0.02, phase: r() * 6 } }));
+      if (n >= 8 && r() < 0.65) out.gates.push(gate(trapSpec(n, r), 0, 2.8, z + 3.0, { move: { amp: 3.6, speed: 1.45, phase: r() * 6 } }));
       break;
     }
     case 'elem': {
@@ -67,18 +68,18 @@ function buildRow(n, kind, z, r, mainE, out, gs) {
       break;
     }
     case 'wall': {
-      const hp = Math.round(18 + 3.5 * Math.min(n, 40) + 0.5 * Math.max(0, n - 40));
+      const hp = Math.round(24 + 4.2 * Math.min(n, 40) + 0.7 * Math.max(0, n - 40));
       if (r() < 0.5) out.walls.push({ x: 0, w: 10, z, hp });
       else { out.walls.push({ x: -2.5 * side, w: 5, z, hp: Math.round(hp * 0.7) }); out.gates.push(gate(trapSpec(n, r), 2.5 * side, 4.6, z)); }
       break;
     }
     case 'saw': {
       out.gates.push(gate(goodSpec(n, r), -2.5 * side, 4.4, z), gate(okSpec(n, r), 2.5 * side, 4.4, z));
-      out.saws.push({ x: 0, z: z + 3.4, r: 0.95, amp: 3.6, speed: 1.1 + Math.min(n, 60) * 0.02, phase: r() * 6 });
+      out.saws.push({ x: 0, z: z + 3.4, r: 1.05, amp: 3.8, speed: 1.25 + Math.min(n, 60) * 0.025, phase: r() * 6 });
       break;
     }
     case 'flip': {
-      const per = Math.max(1.3, 2.4 - Math.min(n, 60) * 0.02);
+      const per = Math.max(1.15, 2.2 - Math.min(n, 60) * 0.022);
       out.gates.push(gate('x3', -2.5 * side, 4.4, z, { flip: { a: P('x3'), b: P('/2'), period: per, offset: r() * per } }));
       out.gates.push(gate(okSpec(n, r), 2.5 * side, 4.4, z));
       break;
@@ -95,8 +96,8 @@ export const MINI_NAMES = { queen: 'Hornet Queen', split: 'Splitting Queen', twi
 export const BIG_NAMES = ['Colossal Queen', 'Brood Titan', 'Sandstorm Twins', 'Hive Breeder', 'Frost Triumvirate', 'Magma Colossus', 'Mother of Eggs', 'Moonshade Pair', 'Royal Trinity', 'Dune Leviathan', 'Shattering Queen', 'Endless Brood', 'Ember Court', 'Eclipse Giant', 'The Hornet Empress'];
 export const LEVEL_COUNT = 300;
 // What a player who has progressed to level n can plausibly afford (coins grow fast); boss HP is balanced against a bot using these.
-export const expectedUpgrades = (n) => ({ fire: Math.min(10, Math.floor(n / 10)), start: Math.min(10, Math.floor(n / 10)), champ: Math.min(8, Math.floor(n / 15)) });
-export const bossHpCurve = (n) => (n % 20 === 0 ? 8000 + 18 * n : 3500 + 30 * n);
+export const expectedUpgrades = (n) => ({ fire: Math.min(10, Math.floor(Math.max(0, n - 4) / 12)), start: Math.min(10, Math.floor(Math.max(0, n - 4) / 14)), champ: Math.min(8, Math.floor(Math.max(0, n - 6) / 20)) });
+export const bossHpCurve = (n) => (n % 20 === 0 ? 10000 + 30 * n : 4200 + 40 * n);
 export const isBig = (n) => n % 20 === 0;
 const ELS = [EMBER, FROST, BLOOM];
 
@@ -116,8 +117,8 @@ export function bossSpecs(n, total) {
   const kind = bossKind(n), big = isBig(n), z = n / 20, tier = n / 5, cyc = big ? Math.floor((z - 1) / 5) : 0;
   const e0 = n >= 10 ? ELS[(n / 5) % 3] : NONE, e1 = counterOf(e0) ? [EMBER, FROST, BLOOM][(ELS.indexOf(counterOf(e0)) + 1) % 3] : NONE;
   const base = {
-    tier, e: e0, size: 1, speed: Math.min(0.62, 0.3 + Math.min(tier, 20) * 0.02), atkEvery: Math.max(1.7, 4.8 - Math.min(tier, 14) * 0.22), tele: Math.max(0.55, 1.02 - Math.min(tier, 14) * 0.035),
-    radius: Math.min(4.6, 3 + Math.min(tier, 14) * 0.1), twin: tier >= 4, kind: 'queen',
+    tier, e: e0, size: 1, speed: Math.min(0.74, 0.34 + Math.min(tier, 22) * 0.022), atkEvery: Math.max(1.4, 4.4 - Math.min(tier, 16) * 0.24), tele: Math.max(0.48, 0.96 - Math.min(tier, 16) * 0.04),
+    radius: Math.min(5.1, 3.25 + Math.min(tier, 16) * 0.12), twin: tier >= 3, kind: 'queen',
   };
   const sz = big ? 1.55 + Math.min(z, 15) * 0.04 : 1;
   const lane = (cnt, i) => (i - (cnt - 1) / 2) * 3.0;
@@ -125,7 +126,7 @@ export function bossSpecs(n, total) {
   if (kind === 'queen') specs = [{ ...base, kind: 'queen', size: sz }];
   else if (kind === 'giant') specs = [{ ...base, kind: 'giant', size: sz * 1.25, phases: [0.66, 0.33], summon: 4 + Math.floor(z), atkEvery: base.atkEvery * 1.05, radius: base.radius + 0.6, e: e0 }];
   else if (kind === 'split') {
-    const split = { n: 2, frac: 0.42, depth: big ? (cyc >= 2 ? 3 : 2) : 1, shrink: 0.72 };
+    const split = { n: 2, frac: 0.42, depth: big ? 2 : 1, shrink: 0.72 };
     specs = [{ ...base, kind: 'split', size: sz * 1.1, split, atkEvery: base.atkEvery * 1.15, radius: base.radius * 0.9 }];
     specs[0].splitTree = treeFactor(split);
   } else if (kind === 'twins') {
@@ -134,7 +135,7 @@ export function bossSpecs(n, total) {
   } else if (kind === 'trio') {
     specs = Array.from({ length: 3 }, (_, i) => ({ ...base, kind: 'twin', size: sz * (i === 1 ? 0.95 : 0.78), e: i === 1 ? e0 : ELS[(ELS.indexOf(e0 || EMBER) + i) % 3], bias: lane(3, i), atkEvery: base.atkEvery * 1.6, radius: base.radius * 0.75 }));
   } else if (kind === 'breeder') {
-    specs = [{ ...base, kind: 'breeder', size: sz * 1.3, speed: base.speed * 0.8, atkEvery: base.atkEvery * 2.1, radius: base.radius * 0.8, breed: { every: Math.max(2.2, 4.6 - Math.min(n, 300) * 0.01 - cyc * 0.2), brood: 3 + Math.min(6, Math.floor(n / 30)), eggHp: Math.round(3 + n * 0.12), hatchAfter: 4.2, hatch: 2 + Math.floor(n / 90), maxSpawnlings: big ? 2 : 1, spawnlingEvery: 3, spawnlingHp: 0.14 } }];
+    specs = [{ ...base, kind: 'breeder', size: sz * 1.3, speed: base.speed * 0.8, atkEvery: base.atkEvery * 2.1, radius: base.radius * 0.8, breed: { every: Math.max(2.6, 5.0 - Math.min(n, 300) * 0.008 - cyc * 0.15), brood: 2 + Math.min(3, Math.floor(n / 50)), eggHp: Math.round(3 + n * 0.08), hatchAfter: 4.6, hatch: 2 + Math.floor(n / 120), maxSpawnlings: big ? 2 : 1, spawnlingEvery: 3, spawnlingHp: 0.14 } }];
   }
   // distribute the pool: each spec's tree sums to its share of `total`; spawnlings of a breeder are bound (excluded)
   const weights = specs.map((sp) => (sp.size || 1) * (sp.splitTree || 1));
@@ -159,28 +160,30 @@ export function makeLevel(n, variant = VARIANTS[n - 1] || 0, hpOverride) {
   const big = isBig(n), boss = n % 5 === 0;
   const unlocked = MECHANICS.filter((m) => m.n <= n).map((m) => m.key);
   const intro = MECHANICS.find((m) => m.n === n) || null;
-  const rowsN = n < 3 ? 3 : n < 12 ? 4 : n < 30 ? 5 : n < 90 ? 6 : 7;
+  const rowsN = n < 3 ? 3 : n < 8 ? 4 : n < 22 ? 5 : n < 70 ? 6 : 7;
   const mainE = n >= 8 ? ELS[n % 3] : NONE;
   const style = n >= 21 && !boss ? STYLES[(n * 5 + Math.floor(n / 7)) % STYLES.length] : STYLES[0];
   const out = { gates: [], walls: [], saws: [] };
   const kinds = ['pair'];
-  if (unlocked.includes('trap')) kinds.push('trap', 'trap');
-  if (n >= 9) kinds.push('trio');
-  if (unlocked.includes('move')) kinds.push('move');
+  if (unlocked.includes('trap')) kinds.push('trap', 'trap', 'trap');
+  if (n >= 8) kinds.push('trio', 'trio');
+  if (unlocked.includes('move')) kinds.push('move', 'move');
   if (unlocked.includes('elem')) kinds.push('elem');
   if (unlocked.includes('wall')) kinds.push('wall');
-  if (unlocked.includes('saw')) kinds.push('saw');
-  if (unlocked.includes('flip')) kinds.push('flip');
+  if (unlocked.includes('saw')) kinds.push('saw', 'saw');
+  if (unlocked.includes('flip')) kinds.push('flip', 'flip');
+  if (n >= 16) kinds.push('trap', 'trio');
   if (style.add) for (const k of style.add) if (k === 'pair' || kinds.includes(k)) kinds.push(k, k);
   const rows = [];
   for (let i = 0; i < rowsN; i++) rows.push(pick(r, kinds));
+  if (big) { for (let i = 0; i < rows.length; i++) if (rows[i] === 'saw') rows[i] = 'pair'; }
   if (intro && ['trap', 'move', 'elem', 'wall', 'saw', 'flip'].includes(intro.key)) rows[0] = intro.key;
   if (mainE && !rows.includes('elem')) rows[1] = 'elem';
   for (let i = 1; i < rows.length; i++) if (rows[i] === 'wall' && rows.slice(0, i).filter((k) => k === 'wall').length >= (style.key === 'brute' ? 2 : 1)) rows[i] = 'pair';
   rows[0] = rows[0] === 'wall' ? 'pair' : rows[0]; // never open on a wall
   const spacing = rowsN === 3 ? 8.5 : rowsN === 4 ? 7.5 : rowsN === 5 ? 6.6 : rowsN === 6 ? 6.6 : 6.3;
   let gs = r() < 0.5 ? -1 : 1;
-  const switchAt = n >= 10 && r() < 0.4 ? 2 + Math.floor(r() * (rowsN - 2)) : -1;
+  const switchAt = n >= 6 && r() < 0.62 ? 1 + Math.floor(r() * (rowsN - 2)) : -1;
   rows.forEach((k, i) => { if (i === switchAt) gs = -gs; buildRow(n, k, 8 + i * spacing, r, mainE, out, gs); });
   const second = ELS[(n + 1) % 3], third = ELS[(n + 2) % 3];
   const elems = mainE ? (n < 18 ? [mainE, mainE, NONE] : n < 80 ? [mainE, mainE, second] : [mainE, second, third, NONE]) : [NONE];
@@ -200,16 +203,21 @@ export function makeLevel(n, variant = VARIANTS[n - 1] || 0, hpOverride) {
     nestHp: boss ? 0 : hp,
     boss: boss ? { big, kind, name: bossName, total: hp, tier: n / 5, n: specs.length } : null,
     bosses: specs,
-    hiveHp: 10,
+    hiveHp: (n <= 20 || boss) ? 10 : 8,
     startUnits: 8,
     champ: unlocked.includes('champ'),
-    champNeed: 40,
+    champNeed: Math.round(100 + n * 1.2) + (big ? 80 : boss ? 40 : 0),
     enemy: {
-      delay: 2.2, every: Math.max(0.72, 2.1 - nn * 0.035 - late * 0.0006), burst: Math.max(2, Math.round((4 + Math.floor(nn / 4) + Math.floor(late / 90)) * (breeder ? 0.5 : big ? 0.8 : 1))), speed: 2.6 + nn * 0.035 + late * 0.0015,
-      hp: 1, bigHp: Math.round(6 + nn * 0.35 + late * 0.035), bigEvery: n >= 4 ? Math.max(6, 15 - Math.floor(nn / 3)) : 0, elems,
+      delay: n <= 3 ? 2.6 : Math.max(1.25, 2.0 - nn * 0.016 - late * 0.0006),
+      every: n <= 3 ? 2.3 : Math.max(0.62, 1.9 - nn * 0.024 - late * 0.001),
+      burst: Math.max(n <= 3 ? 2 : 3, Math.round((n <= 3 ? 2 : 3 + Math.floor(nn / 7) + Math.floor(late / 80)) * (breeder ? 0.4 : big ? 0.55 : boss ? 0.75 : 1))),
+      speed: (n <= 3 ? 2.35 : 2.75) + nn * 0.03 + late * 0.0014,
+      hp: 1,
+      bigHp: Math.round((n < 8 ? 5 : 7) + nn * 0.4 + late * 0.045),
+      bigEvery: n >= 4 ? Math.max(5, 13 - Math.floor(nn / 4)) : 0, elems,
     },
-    timeLimit: big ? 260 : boss ? 190 : 150,
-    par: Math.round(target * 1.15),
+    timeLimit: big ? 240 : boss ? 170 : 130,
+    par: Math.round(target * 1.02),
     target,
   };
 }

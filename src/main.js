@@ -22,9 +22,9 @@ const persist = () => { try { localStorage.setItem(SAVE, JSON.stringify(save)); 
 const UPG = [
   { key: 'fire', name: 'Fire Rate', desc: 'Bees launch faster', max: 10, icon: 'bolt' },
   { key: 'start', name: 'Starting Swarm', desc: '+4 bees at the start', max: 10, icon: 'swarm' },
-  { key: 'champ', name: 'Royal Charge', desc: 'Royal Bee charges faster', max: 8, icon: 'crown' },
+  { key: 'champ', name: 'Royal Charge', desc: 'Royal Bee fills a little faster', max: 8, icon: 'crown' },
 ];
-const upCost = (lvl) => Math.round((60 * Math.pow(1.55, lvl)) / 10) * 10;
+const upCost = (lvl) => Math.round((90 * Math.pow(1.72, lvl)) / 10) * 10;
 
 // ---------- icons ----------
 const ICON = {
@@ -305,9 +305,10 @@ function hudTick(force) {
   const pips = $('#hPips').children;
   for (let i = 0; i < pips.length; i++) pips[i].classList.toggle('lost', i >= sim.hive.hp);
   $('#hCount').textContent = sim.units.length;
-  const r = $('#hRoyal'), k = sim.champ / sim.champNeed;
+  const r = $('#hRoyal'), k = sim.champ / sim.champNeed, cd = sim.champCD > 0;
   r.style.setProperty('--k', (k * 100).toFixed(1) + '%');
-  r.classList.toggle('ready', k >= 1);
+  r.classList.toggle('ready', k >= 1 && !cd);
+  r.classList.toggle('cd', cd);
   void force;
 }
 
@@ -465,7 +466,7 @@ function frame(now) {
 
 // ---------- test hooks ----------
 window.__hr = {
-  state: () => ({ mode, level: level?.n, result: sim?.result || null, units: sim?.units.length || 0, enemies: sim?.enemies.length || 0, aim: sim?.aimX ?? 0, hp: sim ? Math.ceil(sim.nest ? sim.nest.hp : S.bossBar(sim).hp) : 0, bosses: sim ? sim.bosses.filter((b) => !b.dead).length : 0, hive: sim?.hive.hp, t: sim?.t || 0, paused, stars: sim ? S.starsFor(sim) : 0 }),
+  state: () => ({ mode, level: level?.n, result: sim?.result || null, units: sim?.units.length || 0, enemies: sim?.enemies.length || 0, aim: sim?.aimX ?? 0, hp: sim ? Math.ceil(sim.nest ? sim.nest.hp : S.bossBar(sim).hp) : 0, bosses: sim ? sim.bosses.filter((b) => !b.dead).length : 0, hive: sim?.hive.hp, t: sim?.t || 0, paused, stars: sim ? S.starsFor(sim) : 0, champ: sim ? +sim.champ.toFixed(1) : 0, champNeed: sim?.champNeed || 0, champs: sim?.stats.champs || 0, champCD: sim ? +sim.champCD.toFixed(2) : 0 }),
   botAim: () => { if (!sim) return 0; const a = sim.aimX; botTick(sim); const b = sim.aimX; sim.aimX = a; return b; },
   startLevel: (n) => startLevel(n), goMenu, openMap, openShop, LEVELS, bossEvents: () => 0,
   setBot: (v) => { bot = v; },
